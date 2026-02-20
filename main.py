@@ -1,115 +1,127 @@
 import pygame
 import numpy as np
 import sys
+from numba import njit, prange
 
 # Constants
 FRACTAL_SIZE = 600
 WIDTH, HEIGHT = FRACTAL_SIZE * 2, FRACTAL_SIZE
-MAX_ITER = 80 # Reduced slightly for real-time responsiveness on side-by-side
+MAX_ITER = 256  # Significantly increased thanks to Numba performance
 
-# Colors
-def get_color(n):
-    if n == MAX_ITER:
-        return (0, 0, 0)
-    
-    # Smooth coloring algorithm with a premium palette
-    colors = [
-        (0, 7, 100),    # Dark blue
-        (32, 107, 203), # Blue
-        (237, 255, 255),# White/Cyan
-        (255, 170, 0),  # Orange
-        (20, 2, 0)      # Near Black
-    ]
-    
-    # Normalize n to [0, 1]
-    t = n / MAX_ITER
-    num_colors = len(colors)
-    idx1 = int(t * (num_colors - 1))
-    idx2 = min(idx1 + 1, num_colors - 1)
-    frac = (t * (num_colors - 1)) - idx1
-    
-    def lerp(a, b, f):
-        return int(a + (b - a) * f)
-    
-    r = lerp(colors[idx1][0], colors[idx2][0], frac)
-    g = lerp(colors[idx1][1], colors[idx2][1], frac)
-    b = lerp(colors[idx1][2], colors[idx2][2], frac)
-    
-    return (r, g, b)
+# --- Optimized Fractal Computations with Numba ---
 
-# Create a color map for faster rendering
-COLOR_MAP = np.array([get_color(i) for i in range(MAX_ITER + 1)], dtype=np.uint8)
-
-def compute_mandelbrot(x_min, x_max, y_min, y_max, width, height, max_iter):
-    x = np.linspace(x_min, x_max, width)
-    y = np.linspace(y_min, y_max, height)
-    X, Y = np.meshgrid(x, y)
-    C = X + 1j * Y
-    Z = np.zeros_like(C)
-    iterations = np.full(C.shape, max_iter, dtype=int)
-    mask = np.full(C.shape, True, dtype=bool)
-
-    for i in range(max_iter):
-        Z[mask] = Z[mask] * Z[mask] + C[mask]
-        escaped = np.abs(Z) > 2
-        just_escaped = mask & escaped
-        iterations[just_escaped] = i
-        mask &= ~escaped
-        if not np.any(mask):
-            break
+@njit(parallel=True)
+def compute_mandelbrot_numba(x_min, x_max, y_min, y_max, width, height, max_iter):
+    iters = np.empty((width, height), dtype=np.int32)
+    dx = (x_max - x_min) / width
+    dy = (y_max - y_min) / height
+    
+    for i in prange(width):
+        for j in range(height):
+            cx = x_min + i * dx
+            cy = y_min + j * dy
             
-    return iterations
+            zx, zy = 0.0, 0.0
+            n = 0
+            while zx*zx + zy*zy <= 4.0 and n < max_iter:
+                zx_new = zx*zx - zy*zy + cx
+                zy = 2.0*zx*zy + cy
+                zx = zx_new
+                n += 1
+            iters[i, j] = n
+    return iters
 
-def compute_julia(c, x_min, x_max, y_min, y_max, width, height, max_iter):
-    x = np.linspace(x_min, x_max, width)
-    y = np.linspace(y_min, y_max, height)
-    X, Y = np.meshgrid(x, y)
-    Z = X + 1j * Y
-    iterations = np.full(Z.shape, max_iter, dtype=int)
-    mask = np.full(Z.shape, True, dtype=bool)
-
-    for i in range(max_iter):
-        Z[mask] = Z[mask] * Z[mask] + c
-        escaped = np.abs(Z) > 2
-        just_escaped = mask & escaped
-        iterations[just_escaped] = i
-        mask &= ~escaped
-        if not np.any(mask):
-            break
+@njit(parallel=True)
+def compute_julia_numba(cr, ci, x_min, x_max, y_min, y_max, width, height, max_iter):
+    iters = np.empty((width, height), dtype=np.int32)
+    dx = (x_max - x_min) / width
+    dy = (y_max - y_min) / height
+    
+    for i in prange(width):
+        for j in range(height):
+            zx = x_min + i * dx
+            zy = y_min + j * dy
             
-    return iterations
+            n = 0
+            while zx*zx + zy*zy <= 4.0 and n < max_iter:
+                zx_new = zx*zx - zy*zy + cr
+                zy = 2.0*zx*zy + ci
+                zx = zx_new
+                n += 1
+            iters[i, j] = n
+    return iters
+
+# --- Optimized Coloring ---
+
+@njit(parallel=True)
+def apply_palette_numba(iters, palette, max_iter):
+    width, height = iters.shape
+    output = np.empty((width, height, 3), dtype=np.uint8)
+    num_colors = palette.shape[0]
+    
+    for i in prange(width):
+        for j in range(height):
+            n = iters[i, j]
+            if n == max_iter:
+                output[i, j, 0] = 0
+                output[i, j, 1] = 0
+                output[i, j, 2] = 0
+            else:
+                # Smooth mapping to palette
+                t = n / max_iter
+                val = t * (num_colors - 1)
+                idx1 = int(val)
+                idx2 = min(idx1 + 1, num_colors - 1)
+                frac = val - idx1
+                
+                # Linear interpolation between palette colors
+                for k in range(3):
+                    c1 = palette[idx1, k]
+                    c2 = palette[idx2, k]
+                    output[i, j, k] = c1 + (c2 - c1) * frac
+                    
+    return output
+
+# Define Palette as a numpy array for Numba
+PALETTE = np.array([
+    [0, 7, 100],    # Dark blue
+    [32, 107, 203], # Blue
+    [100, 200, 255],# Sky blue
+    [237, 255, 255],# White/Cyan
+    [255, 170, 0],  # Orange
+    [50, 20, 0],    # Dark Brown
+    [0, 0, 0]       # Black
+], dtype=np.float64)
 
 def main():
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("Mandelbrot (Left) & Julia (Right) Explorer")
+    pygame.display.set_caption("Numba-Powered Fractal Explorer")
     clock = pygame.time.Clock()
     
     try:
-        font = pygame.font.SysFont("Arial", 16)
+        font = pygame.font.SysFont("Arial", 16, bold=True)
     except:
         font = None
 
-    # Mandelbrot view parameters
+    # View parameters
     m_x_min, m_x_max = -2.1, 0.6
     m_y_min, m_y_max = -1.35, 1.35
-    
-    # Julia view parameters
     j_x_min, j_x_max = -1.8, 1.8
     j_y_min, j_y_max = -1.8, 1.8
 
-    julia_c = 0j
-    
-    # Pre-render Mandelbrot since it only changes if we add zoom later
-    print("Pre-rendering Mandelbrot...")
-    m_iters = compute_mandelbrot(m_x_min, m_x_max, m_y_min, m_y_max, FRACTAL_SIZE, FRACTAL_SIZE, MAX_ITER)
-    m_colors = COLOR_MAP[m_iters]
-    m_surface = pygame.surfarray.make_surface(np.transpose(m_colors, (1, 0, 2)))
+    # Warm up Numba and pre-render Mandelbrot
+    print("Compiling shader-like functions and pre-rendering Mandelbrot...")
+    m_iters = compute_mandelbrot_numba(m_x_min, m_x_max, m_y_min, m_y_max, FRACTAL_SIZE, FRACTAL_SIZE, MAX_ITER)
+    m_rgb = apply_palette_numba(m_iters, PALETTE, MAX_ITER)
+    m_surface = pygame.surfarray.make_surface(m_rgb)
     
     j_surface = pygame.Surface((FRACTAL_SIZE, FRACTAL_SIZE))
-    
-    last_mouse_pos = (-1, -1)
-    
+    julia_c = 0 + 0j
+    last_julia_c = None
+
+    print("Ready! Move mouse on the left side.")
+
     while True:
         # 1. Events
         for event in pygame.event.get():
@@ -121,50 +133,48 @@ def main():
                     pygame.quit()
                     sys.exit()
 
-        # 2. Logic: Update Julia sequence based on mouse position over Mandelbrot
+        # 2. Logic: Update Julia sequence based on mouse position
         mx, my = pygame.mouse.get_pos()
-        if mx != last_mouse_pos[0] or my != last_mouse_pos[1]:
-            last_mouse_pos = (mx, my)
-            
-            # If mouse is on the left half (Mandelbrot side)
-            if 0 <= mx < FRACTAL_SIZE:
-                # Map mouse position to Mandelbrot complex plane
-                cx = m_x_min + (mx / FRACTAL_SIZE) * (m_x_max - m_x_min)
-                cy = m_y_min + (my / FRACTAL_SIZE) * (m_y_max - m_y_min)
-                julia_c = cx + 1j * cy
-            
-            # Re-compute Julia side
-            j_iters = compute_julia(julia_c, j_x_min, j_x_max, j_y_min, j_y_max, FRACTAL_SIZE, FRACTAL_SIZE, MAX_ITER)
-            j_colors = COLOR_MAP[j_iters]
-            j_temp_surf = pygame.surfarray.make_surface(np.transpose(j_colors, (1, 0, 2)))
-            j_surface.blit(j_temp_surf, (0, 0))
+        if 0 <= mx < FRACTAL_SIZE:
+            cx = m_x_min + (mx / FRACTAL_SIZE) * (m_x_max - m_x_min)
+            cy = m_y_min + (my / FRACTAL_SIZE) * (m_y_max - m_y_min)
+            julia_c = complex(cx, cy)
+        
+        # Only recompute if c changed significantly (or at all)
+        if julia_c != last_julia_c:
+            j_iters = compute_julia_numba(julia_c.real, julia_c.imag, j_x_min, j_x_max, j_y_min, j_y_max, FRACTAL_SIZE, FRACTAL_SIZE, MAX_ITER)
+            j_rgb = apply_palette_numba(j_iters, PALETTE, MAX_ITER)
+            # surfarray expects (W, H, 3) where iters is often (H, W). 
+            # Our numba loop uses (width, height) indexing so it matches surfarray's expectation directly.
+            pygame.surfarray.blit_array(j_surface, j_rgb)
+            last_julia_c = julia_c
 
         # 3. Draw
         screen.blit(m_surface, (0, 0))
         screen.blit(j_surface, (FRACTAL_SIZE, 0))
         
-        # Overlays
+        # Labels and coordinates
         if font:
-            # Titles
-            m_label = font.render("Mandelbrot Set (Move mouse here)", True, (255, 255, 255))
-            screen.blit(m_label, (10, 10))
+            # Info shadow
+            title_msg = f"Julia Set c = {julia_c.real:+.4f} {julia_c.imag:+.4f}i"
+            fps_msg = f"FPS: {clock.get_fps():.1f}"
             
-            j_label = font.render(f"Julia Set for c = {julia_c.real:.3f} + {julia_c.imag:.3f}i", True, (255, 255, 255))
-            screen.blit(j_label, (FRACTAL_SIZE + 10, 10))
+            # Draw overlay backdrop
+            pygame.draw.rect(screen, (0, 0, 0, 150), (10, 10, 300, 25))
+            pygame.draw.rect(screen, (0, 0, 0, 150), (FRACTAL_SIZE + 10, 10, 350, 25))
             
-            # Coordinate under cursor
-            if 0 <= mx < FRACTAL_SIZE:
-                cx = m_x_min + (mx / FRACTAL_SIZE) * (m_x_max - m_x_min)
-                cy = m_y_min + (my / FRACTAL_SIZE) * (m_y_max - m_y_min)
-                coord_text = f"c: {cx:.4f} + {cy:.4f}i"
-                coord_surf = font.render(coord_text, True, (200, 255, 200))
-                screen.blit(coord_surf, (10, HEIGHT - 25))
+            screen.blit(font.render("Mandelbrot Explorer", True, (255, 255, 255)), (15, 12))
+            screen.blit(font.render(title_msg, True, (255, 200, 100)), (FRACTAL_SIZE + 15, 12))
+            
+            # FPS counter
+            fps_surf = font.render(fps_msg, True, (100, 255, 100))
+            screen.blit(fps_surf, (WIDTH - fps_surf.get_width() - 10, HEIGHT - 25))
 
         # Vertical separator
-        pygame.draw.line(screen, (100, 100, 100), (FRACTAL_SIZE, 0), (FRACTAL_SIZE, HEIGHT), 2)
+        pygame.draw.line(screen, (40, 40, 40), (FRACTAL_SIZE, 0), (FRACTAL_SIZE, HEIGHT), 2)
 
         pygame.display.flip()
-        clock.tick(60)
+        clock.tick(120)
 
 if __name__ == "__main__":
     main()
