@@ -3,8 +3,9 @@ import numpy as np
 import sys
 
 # Constants
-WIDTH, HEIGHT = 800, 800
-MAX_ITER = 120
+FRACTAL_SIZE = 600
+WIDTH, HEIGHT = FRACTAL_SIZE * 2, FRACTAL_SIZE
+MAX_ITER = 80 # Reduced slightly for real-time responsiveness on side-by-side
 
 # Colors
 def get_color(n):
@@ -22,11 +23,9 @@ def get_color(n):
     
     # Normalize n to [0, 1]
     t = n / MAX_ITER
-    
     num_colors = len(colors)
     idx1 = int(t * (num_colors - 1))
     idx2 = min(idx1 + 1, num_colors - 1)
-    
     frac = (t * (num_colors - 1)) - idx1
     
     def lerp(a, b, f):
@@ -83,134 +82,89 @@ def compute_julia(c, x_min, x_max, y_min, y_max, width, height, max_iter):
 def main():
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("Mandelbrot & Julia Visualizer")
+    pygame.display.set_caption("Mandelbrot (Left) & Julia (Right) Explorer")
     clock = pygame.time.Clock()
     
     try:
-        font = pygame.font.SysFont("Arial", 18)
+        font = pygame.font.SysFont("Arial", 16)
     except:
         font = None
 
-    # View parameters
+    # Mandelbrot view parameters
     m_x_min, m_x_max = -2.1, 0.6
     m_y_min, m_y_max = -1.35, 1.35
     
+    # Julia view parameters
     j_x_min, j_x_max = -1.8, 1.8
     j_y_min, j_y_max = -1.8, 1.8
 
-    mode = "MANDELBROT"
     julia_c = 0j
     
-    dirty = True
-    dragging = False
-    has_moved = False
-    previous_mode = "MANDELBROT"
+    # Pre-render Mandelbrot since it only changes if we add zoom later
+    print("Pre-rendering Mandelbrot...")
+    m_iters = compute_mandelbrot(m_x_min, m_x_max, m_y_min, m_y_max, FRACTAL_SIZE, FRACTAL_SIZE, MAX_ITER)
+    m_colors = COLOR_MAP[m_iters]
+    m_surface = pygame.surfarray.make_surface(np.transpose(m_colors, (1, 0, 2)))
     
-    fractal_surface = pygame.Surface((WIDTH, HEIGHT))
+    j_surface = pygame.Surface((FRACTAL_SIZE, FRACTAL_SIZE))
     
-    print("Mandelbrot Visualizer Started")
-    print("Controls:")
-    print("- Left Click & Drag: Real-time Julia set preview")
-    print("- Simple Left Click (in Julia mode): Return to Mandelbrot")
-    print("- 'M' or Right Click: Return to Mandelbrot set")
-    print("- ESC: Quit")
-
+    last_mouse_pos = (-1, -1)
+    
     while True:
-        # 1. Handle Events
+        # 1. Events
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 pygame.quit()
                 sys.exit()
-            
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1: # Left click
-                    dragging = True
-                    has_moved = False
-                    previous_mode = mode
-                    
-                    # Update c and preview Julia immediately
-                    mx, my = event.pos
-                    cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
-                    cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
-                    julia_c = cx + 1j * cy
-                    
-                    mode = "JULIA"
-                    dirty = True
-                
-                elif event.button == 3: # Right click
-                    mode = "MANDELBROT"
-                    dirty = True
-            
-            elif event.type == pygame.MOUSEMOTION:
-                if dragging:
-                    # Check if actually moved significantly to distinguish from static click
-                    has_moved = True
-                    mx, my = event.pos
-                    cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
-                    cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
-                    julia_c = cx + 1j * cy
-                    mode = "JULIA"
-                    dirty = True
-            
-            elif event.type == pygame.MOUSEBUTTONUP:
-                if event.button == 1:
-                    # Toggle logic for "click again to switch back"
-                    if not has_moved and previous_mode == "JULIA":
-                        mode = "MANDELBROT"
-                        dirty = True
-                    
-                    dragging = False
-
             if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_m:
-                    mode = "MANDELBROT"
-                    dirty = True
                 if event.key == pygame.K_ESCAPE:
                     pygame.quit()
                     sys.exit()
 
-        # 2. Re-compute fractal if needed
-        if dirty:
-            if mode == "MANDELBROT":
-                iters = compute_mandelbrot(m_x_min, m_x_max, m_y_min, m_y_max, WIDTH, HEIGHT, MAX_ITER)
-            else:
-                iters = compute_julia(julia_c, j_x_min, j_x_max, j_y_min, j_y_max, WIDTH, HEIGHT, MAX_ITER)
+        # 2. Logic: Update Julia sequence based on mouse position over Mandelbrot
+        mx, my = pygame.mouse.get_pos()
+        if mx != last_mouse_pos[0] or my != last_mouse_pos[1]:
+            last_mouse_pos = (mx, my)
             
-            img_array = COLOR_MAP[iters]
-            img_array_swapped = np.transpose(img_array, (1, 0, 2))
-            temp_surface = pygame.surfarray.make_surface(img_array_swapped)
-            fractal_surface.blit(temp_surface, (0, 0))
-            dirty = False
+            # If mouse is on the left half (Mandelbrot side)
+            if 0 <= mx < FRACTAL_SIZE:
+                # Map mouse position to Mandelbrot complex plane
+                cx = m_x_min + (mx / FRACTAL_SIZE) * (m_x_max - m_x_min)
+                cy = m_y_min + (my / FRACTAL_SIZE) * (m_y_max - m_y_min)
+                julia_c = cx + 1j * cy
+            
+            # Re-compute Julia side
+            j_iters = compute_julia(julia_c, j_x_min, j_x_max, j_y_min, j_y_max, FRACTAL_SIZE, FRACTAL_SIZE, MAX_ITER)
+            j_colors = COLOR_MAP[j_iters]
+            j_temp_surf = pygame.surfarray.make_surface(np.transpose(j_colors, (1, 0, 2)))
+            j_surface.blit(j_temp_surf, (0, 0))
 
         # 3. Draw
-        screen.blit(fractal_surface, (0, 0))
+        screen.blit(m_surface, (0, 0))
+        screen.blit(j_surface, (FRACTAL_SIZE, 0))
         
+        # Overlays
         if font:
-            # Info overlay
-            if mode == "MANDELBROT":
-                msg = "Mandelbrot - Click & Drag to explore Julia"
-            else:
-                msg = f"Julia c={julia_c.real:.3f}+{julia_c.imag:.3f}i - Click to return"
+            # Titles
+            m_label = font.render("Mandelbrot Set (Move mouse here)", True, (255, 255, 255))
+            screen.blit(m_label, (10, 10))
             
-            text_surf = font.render(msg, True, (255, 255, 255))
-            bg_rect = text_surf.get_rect(topleft=(10, 10))
-            pygame.draw.rect(screen, (0, 0, 0, 160), bg_rect.inflate(10, 6))
-            screen.blit(text_surf, (10, 10))
+            j_label = font.render(f"Julia Set for c = {julia_c.real:.3f} + {julia_c.imag:.3f}i", True, (255, 255, 255))
+            screen.blit(j_label, (FRACTAL_SIZE + 10, 10))
             
-            # Cursor coordinates
-            mx, my = pygame.mouse.get_pos()
-            # Map position to Mandelbrot plane for coordinate display (matches julia_c calculation)
-            cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
-            cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
-            
-            coord_text = f"{cx:.4f} + {cy:.4f}i"
-            coord_surf = font.render(coord_text, True, (200, 255, 200))
-            c_bg_rect = coord_surf.get_rect(bottomleft=(10, HEIGHT - 10))
-            pygame.draw.rect(screen, (0, 0, 0, 160), c_bg_rect.inflate(10, 6))
-            screen.blit(coord_surf, (10, HEIGHT - 10 - coord_surf.get_height()))
+            # Coordinate under cursor
+            if 0 <= mx < FRACTAL_SIZE:
+                cx = m_x_min + (mx / FRACTAL_SIZE) * (m_x_max - m_x_min)
+                cy = m_y_min + (my / FRACTAL_SIZE) * (m_y_max - m_y_min)
+                coord_text = f"c: {cx:.4f} + {cy:.4f}i"
+                coord_surf = font.render(coord_text, True, (200, 255, 200))
+                screen.blit(coord_surf, (10, HEIGHT - 25))
+
+        # Vertical separator
+        pygame.draw.line(screen, (100, 100, 100), (FRACTAL_SIZE, 0), (FRACTAL_SIZE, HEIGHT), 2)
 
         pygame.display.flip()
-        clock.tick(30)
+        clock.tick(60)
 
 if __name__ == "__main__":
     main()
