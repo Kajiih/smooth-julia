@@ -92,11 +92,9 @@ def main():
         font = None
 
     # View parameters
-    # Mandelbrot view
     m_x_min, m_x_max = -2.1, 0.6
     m_y_min, m_y_max = -1.35, 1.35
     
-    # Julia view
     j_x_min, j_x_max = -1.8, 1.8
     j_y_min, j_y_max = -1.8, 1.8
 
@@ -104,12 +102,16 @@ def main():
     julia_c = 0j
     
     dirty = True
+    dragging = False
+    has_moved = False
+    previous_mode = "MANDELBROT"
+    
     fractal_surface = pygame.Surface((WIDTH, HEIGHT))
     
     print("Mandelbrot Visualizer Started")
     print("Controls:")
-    print("- Left Click (Mandelbrot mode): Pick a point to see its Julia set")
-    print("- Left Click (Julia mode): Return to Mandelbrot set")
+    print("- Left Click & Drag: Real-time Julia set preview")
+    print("- Simple Left Click (in Julia mode): Return to Mandelbrot")
     print("- 'M' or Right Click: Return to Mandelbrot set")
     print("- ESC: Quit")
 
@@ -121,20 +123,44 @@ def main():
                 sys.exit()
             
             if event.type == pygame.MOUSEBUTTONDOWN:
-                mx, my = event.pos
-                if mode == "MANDELBROT":
-                    if event.button == 1: # Left click
-                        cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
-                        cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
-                        julia_c = cx + 1j * cy
-                        mode = "JULIA"
-                        dirty = True
-                elif mode == "JULIA":
-                    # Any click to go back as requested
-                    if event.button in (1, 3): 
+                if event.button == 1: # Left click
+                    dragging = True
+                    has_moved = False
+                    previous_mode = mode
+                    
+                    # Update c and preview Julia immediately
+                    mx, my = event.pos
+                    cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
+                    cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
+                    julia_c = cx + 1j * cy
+                    
+                    mode = "JULIA"
+                    dirty = True
+                
+                elif event.button == 3: # Right click
+                    mode = "MANDELBROT"
+                    dirty = True
+            
+            elif event.type == pygame.MOUSEMOTION:
+                if dragging:
+                    # Check if actually moved significantly to distinguish from static click
+                    has_moved = True
+                    mx, my = event.pos
+                    cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
+                    cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
+                    julia_c = cx + 1j * cy
+                    mode = "JULIA"
+                    dirty = True
+            
+            elif event.type == pygame.MOUSEBUTTONUP:
+                if event.button == 1:
+                    # Toggle logic for "click again to switch back"
+                    if not has_moved and previous_mode == "JULIA":
                         mode = "MANDELBROT"
                         dirty = True
-            
+                    
+                    dragging = False
+
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_m:
                     mode = "MANDELBROT"
@@ -147,12 +173,8 @@ def main():
         if dirty:
             if mode == "MANDELBROT":
                 iters = compute_mandelbrot(m_x_min, m_x_max, m_y_min, m_y_max, WIDTH, HEIGHT, MAX_ITER)
-                title = "Mandelbrot Set"
             else:
                 iters = compute_julia(julia_c, j_x_min, j_x_max, j_y_min, j_y_max, WIDTH, HEIGHT, MAX_ITER)
-                title = f"Julia Set (c = {julia_c.real:.3f} + {julia_c.imag:.3f}i)"
-            
-            pygame.display.set_caption(title)
             
             img_array = COLOR_MAP[iters]
             img_array_swapped = np.transpose(img_array, (1, 0, 2))
@@ -160,30 +182,26 @@ def main():
             fractal_surface.blit(temp_surface, (0, 0))
             dirty = False
 
-        # 3. Draw everything
+        # 3. Draw
         screen.blit(fractal_surface, (0, 0))
         
-        # Draw UI Overlays
         if font:
-            # Title
+            # Info overlay
             if mode == "MANDELBROT":
-                msg = "Mandelbrot Set - Click to explore Julia sets"
+                msg = "Mandelbrot - Click & Drag to explore Julia"
             else:
-                msg = f"Julia Set for c = {julia_c.real:.3f} + {julia_c.imag:.3f}i - Click to go back"
+                msg = f"Julia c={julia_c.real:.3f}+{julia_c.imag:.3f}i - Click to return"
             
             text_surf = font.render(msg, True, (255, 255, 255))
             bg_rect = text_surf.get_rect(topleft=(10, 10))
             pygame.draw.rect(screen, (0, 0, 0, 160), bg_rect.inflate(10, 6))
             screen.blit(text_surf, (10, 10))
             
-            # Coordinates
+            # Cursor coordinates
             mx, my = pygame.mouse.get_pos()
-            if mode == "MANDELBROT":
-                cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
-                cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
-            else:
-                cx = j_x_min + (mx / WIDTH) * (j_x_max - j_x_min)
-                cy = j_y_min + (my / HEIGHT) * (j_y_max - j_y_min)
+            # Map position to Mandelbrot plane for coordinate display (matches julia_c calculation)
+            cx = m_x_min + (mx / WIDTH) * (m_x_max - m_x_min)
+            cy = m_y_min + (my / HEIGHT) * (m_y_max - m_y_min)
             
             coord_text = f"{cx:.4f} + {cy:.4f}i"
             coord_surf = font.render(coord_text, True, (200, 255, 200))
