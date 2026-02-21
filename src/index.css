@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-color: #050505;
+  --text-color: #f0f0f0;
+  --accent-color: #3b82f6;
+  --accent-secondary: #8b5cf6;
+  --glass-bg: rgba(255, 255, 255, 0.05);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-blur: blur(12px);
+}
+
+@layer base {
+  body {
+    @apply font-outfit bg-background text-[#f0f0f0] overflow-hidden h-screen w-screen;
+    margin: 0;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    @apply bg-glass-white backdrop-blur-glass border border-[rgba(255,255,255,0.1)] rounded-2xl p-4 pointer-events-auto shadow-2xl transition-all duration-300;
+  }
+}
+
+canvas {
+  image-rendering: auto;
+}
